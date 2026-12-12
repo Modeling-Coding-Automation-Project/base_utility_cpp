@@ -10,7 +10,7 @@
 - 変数の入れ替えと符号判定
 - `std::vector` / `std::array` のコピー
 - 部分コピー
-- ソート（Quick Sort）
+- ソート（非再帰のイントロソート）
 
 このヘッダーは「汎用的な配列・ベクトル連携の補助ユーティリティ」を目的としており、特定のアプリケーションではなく、他のC++コードから再利用しやすい形で構成されています。
 
@@ -101,7 +101,7 @@ template <typename T>
 inline void swap_value(T &in_1, T &in_2)
 ```
 
-2つの変数の内容を入れ替えます。ソート処理やバッファ内のデータ交換で使われています。
+2つの変数の内容を入れ替えます。バッファ内のデータ交換などに使用できます。
 
 ## 5. コピー機能
 
@@ -169,42 +169,43 @@ Base::Utility::copy<1, 3, 2, 5, 5>(src, dst);
 
 ## 6. ソート機能
 
-### 6.1 `partition_for_sort`
+### 6.1 固定長の `sort`
+
+`base_utility.hpp` をインクルードすると、内部実装の `base_utility_sort.hpp` も読み込まれます。どちらのコンテナも `operator<` に従ってその場で昇順に整列します。同じ順位の要素の順序は保証しません。
 
 ```cpp
-template <typename T>
-inline int partition_for_sort(std::vector<T> &input_vector, int left, int right)
+#include "base_utility.hpp"
+
+void sort_samples(std::vector<int> &samples) {
+  std::array<int, 5> a = {{5, 3, 4, 1, 2}};
+  Base::Utility::sort(a);
+  Base::Utility::sort<int, 5>(samples); // samples.size() == 5 の場合に整列
+}
 ```
 
-Quick Sort の分割処理です。枢軸（pivot）を右端に置き、
+- `std::array<T, N>` では型から長さを取得します。空配列と 1 要素の配列は変更しません。
+- `std::vector<T>` の型には要素数が含まれないため、組み込み用途では `sort<T, N>(v)` を推奨します。`v.size() != N` の場合は何も変更しません。従来の `sort(v)` は実際の長さを使います。
+- ソート中にコンテナのサイズや容量を変更せず、追加のヒープ領域を確保しません。ベクトルの領域は呼び出し前に用意してください。初期化を含めてヒープを使えない環境では `std::array` を使用してください。
+- 比較には狭義弱順序が必要です。浮動小数点の NaN は事前に処理してください。ユーザー定義型はムーブ構築、ムーブ代入と交換が可能で、比較やこれらの操作自体が例外や動的確保を伴わないものを使用してください。
 
-- pivot 未満の要素
-- pivot 以上の要素
+### 6.2 アルゴリズムと作業領域
 
-に分けて、最終的に pivot の正しい位置を返します。
+長さ 2～8 の固定長入力は比較交換の順序を C++11 のパック展開で確定します。20 要素未満の区間には挿入ソートを使い、数値型で 8 要素以上なら先頭 8 要素を比較交換で先に整列します。`std::vector<bool>` では false の個数を数えて区間を書き戻します。
 
-### 6.2 `quick_sort`
+20 要素以上では、整列済み・逆順・ほぼ整列済みの入力を先に調べます。分割が必要な場合は 3 点の中央値、128 要素を超える場合は 3 組の中央値の中央値を基準値にします。算術型では分割時の比較結果を添字の増分に変換します。分割の深さが `2 × floor(log2 N)` に達した区間にはヒープソートを使い、最悪計算量を O(N log N) に抑えます。
 
-```cpp
-template <typename T>
-inline void quick_sort(std::vector<T> &input_vector, int left, int right)
-```
+実行時の再帰はありません。大きい側の区間を保存して小さい側から処理するため、保存のたびに処理中の長さは半分以下になります。固定長版で N ≥ 20 の場合、待ち区間用の配列は `1 + floor(log2(floor(N / 20)))` 枠です。各枠には両端の添字と残りの分割回数を記録し、N に応じて添字の型を選びます。この配列以外にも一時変数や関数呼び出しにスタックを使います。
 
-再帰的に分割して整列します。`partition_for_sort` を使って、左右のサブ配列へ再帰的に処理を進めます。
+[PC 上の LLVM libc++ との比較と再現手順](../test_vs/sort_benchmark/README.md)
 
-### 6.3 `sort`
+### 6.3 区間を指定する既存 API
 
-```cpp
-template <typename T>
-inline void sort(std::vector<T> &input_vector)
-```
+`std::array` と `std::vector` のどちらでも、左右の端を含む区間 `[left, right]` を指定します。
 
-```cpp
-template <typename T, std::size_t N>
-inline void sort(std::array<T, N> &input_array)
-```
-
-これが利用者向けのエントリーポイントです。入力の `std::vector` または `std::array` をその場で昇順に並べ替えます。
+| 関数 | 動作 | 範囲が無効な場合 |
+|---|---|---|
+| `quick_sort(input, left, right)` | 指定した区間だけを整列 | 変更なし |
+| `partition_for_sort(input, left, right)` | 元の右端の値を基準に、未満の要素と以上の要素に分け、基準値の移動先を返す | 変更せず `-1` を返す |
 
 ## 7. コピー手段の切り替え
 
@@ -231,7 +232,7 @@ inline void sort(std::array<T, N> &input_array)
 - 配列・ベクトルのコピー関数は、範囲が有効であることを前提としています。
 - `copy` の `destination` は十分なサイズを持つ必要があります。
 - 一部のコピー関数は `std::copy` などの前提に依存するため、型に対して比較可能か、メモリとして安全かを確認してください。
-- `sort` は Quick Sort を使っているため、安定ソートではありません。
+- `sort` は安定ソートではありません。
 
 ## 9. まとめ
 
