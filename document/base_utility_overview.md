@@ -1,248 +1,171 @@
 # Base Utility の概要
 
-このドキュメントでは、`base_utility/base_utility.hpp` に実装されている共通ユーティリティ機能を、利用目的と責務の観点から整理して説明します。
-
 ## 1. このライブラリの役割
 
-`Base::Utility` 名前空間に定義された機能は、主に次のような処理を安全かつ簡潔に行うための補助機能です。
+`Base::Utility` は、数値計算の補助、`std::array` と `std::vector` のコピー、昇順ソートを提供する C++11 のヘッダーライブラリです。`base_utility` ディレクトリをインクルードパスに追加し、[base_utility.hpp](../base_utility/base_utility.hpp) を読み込んでください。
 
-- 数値のゼロ除算対策
-- 変数の入れ替えと符号判定
-- `std::vector` / `std::array` のコピー
-- 部分コピー
-- ソート（非再帰のイントロソート）
-
-このヘッダーは「汎用的な配列・ベクトル連携の補助ユーティリティ」を目的としており、特定のアプリケーションではなく、他のC++コードから再利用しやすい形で構成されています。
+ソートは実行時の再帰を使わず、作業用のヒープ領域を確保しません。組み込み用途で要素数が決まっている場合は、`std::array<T, N>` または事前に用意した `std::vector<T>` に対する固定長版を推奨します。固定長版では、要素数に応じて作業領域の大きさがコンパイル時に決まります。
 
 ## 2. 主要機能の一覧
 
-| 機能 | 目的 | 代表関数 | 主な利用シーン |
-|---|---|---|---|
-| ゼロ除算回避 | 分母が極端に小さい場合でも危険な値を避ける | `avoid_zero_divide` | 数値計算、制御、補正処理 |
-| 近似ゼロ判定 | ほぼゼロとみなす範囲を判定する | `near_zero` | 誤差判定、閾値処理 |
-| 値交換 | 2つの変数の内容を交換する | `swap_value` | ソート、並び替え、データ交換 |
-| 符号判定 | 正負の判定を簡単に行う | `sign` | 方向判定、補正計算 |
-| フルコピー | 配列/ベクトル全体をコピーする | `copy(...)` | バッファ転送、データ初期化 |
-| 部分コピー | 一部だけを別の位置へコピーする | `copy<Source_Start, Copy_Size, ...>` | バッファ構築、データ分割 |
-| ソート | 与えられた配列/ベクトルを昇順で並べ替える | `sort(...)` | 整列、探索前処理 |
+| 目的 | 関数 | 動作 |
+|---|---|---|
+| ゼロ除算の回避 | `avoid_zero_divide(x, d)` | ゼロに近い分母の絶対値を正のしきい値 `d` まで引き上げる |
+| 近似ゼロ判定 | `near_zero(x, d)` | `x` がゼロに近いかを判定する |
+| 符号判定 | `sign(x)` | ゼロを含む非負の値には `1`、負の値には `-1` を返す |
+| 値の交換 | `swap_value(a, b)` | 同じ型の 2 変数の値を交換する |
+| 全体・部分コピー | `copy(...)` | コピー先の既存の要素に書き込む |
+| 全体の整列 | `sort(a)`、`sort<T, N>(v)` | コンテナ全体をその場で昇順に並べ替える |
+| 区間の整列 | `quick_sort(input, left, right)` | 両端を含む区間だけを整列する |
+| 区間の分割 | `partition_for_sort(input, left, right)` | 右端の値を基準に区間を分割し、基準値の移動先を返す |
 
-## 3. 構造のイメージ
+## 3. 使用例
 
-```mermaid
-flowchart TD
-    A[Base::Utility] --> B[数値補助]
-    A --> C[コピー処理]
-    A --> D[ソート処理]
-
-    B --> B1[avoid_zero_divide]
-    B --> B2[near_zero]
-    B --> B3[sign]
-    B --> B4[swap_value]
-
-    C --> C1[std::vector 全体コピー]
-    C --> C2[std::vector 部分コピー]
-    C --> C3[std::array 全体コピー]
-    C --> C4[std::array 部分コピー]
-
-    D --> D1[partition_for_sort]
-    D --> D2[quick_sort]
-    D --> D3[sort]
-```
-
-## 4. 数値補助機能
-
-### 4.1 `avoid_zero_divide`
-
-```cpp
-template <typename T>
-inline T avoid_zero_divide(T in, T division_min)
-```
-
-この関数は、分母の絶対値が極端に小さい場合に発生しやすいゼロ除算や数値不安定を防ぐために使います。
-
-動作の考え方は次の通りです。
-
-- 入力値 `in` が `division_min` より小さい
-- かつ非負なら、最低でも `division_min` に補正する
-- かつ負であり、`-division_min` より大きいなら `-division_min` に補正する
-- そうでない場合はそのまま返す
-
-例として、`division_min = 1e-6` の場合、`0.0` は `1e-6` に補正されます。これにより、後続で割り算を行うときにゼロ割りを避けられます。
-
-### 4.2 `near_zero`
-
-```cpp
-template <typename T>
-inline bool near_zero(T in, T division_min)
-```
-
-この関数は「ほぼゼロ」と見なされるかを判定します。具体的には、
-
-- 0 以上で、`division_min` 未満
-- または負で、`-division_min` より大きい
-
-といった範囲をゼロに近いとみなし、`true` を返します。
-
-これは、数値計算で微小値を許容範囲として扱う際に便利です。
-
-### 4.3 `sign`
-
-```cpp
-template <typename T>
-inline T sign(T x)
-```
-
-`x >= 0` なら `1` を、`x < 0` なら `-1` を返します。符号付きの値に対する簡単な符号判定として使えます。
-
-### 4.4 `swap_value`
-
-```cpp
-template <typename T>
-inline void swap_value(T &in_1, T &in_2)
-```
-
-2つの変数の内容を入れ替えます。バッファ内のデータ交換などに使用できます。
-
-## 5. コピー機能
-
-このヘッダーには `std::vector` と `std::array` の両方に対するコピー機能が用意されています。
-
-### 5.1 ベクトル全体のコピー
-
-```cpp
-template <typename T, std::size_t N>
-inline void copy(const std::vector<T> &source, std::vector<T> &destination)
-```
-
-これは `source` の要素を `destination` に順番にコピーします。
-
-- `N` はコピーしたい要素数
-- `destination` は事前に十分なサイズを確保しておく前提
-- コピー方式はコンパイル時マクロで切り替え可能
-
-### 5.2 配列全体のコピー
-
-```cpp
-template <typename T, std::size_t N>
-inline void copy(const std::array<T, N> &source,
-                 std::array<T, N> &destination)
-```
-
-`std::array` に対する全体コピーです。`std::vector` と同様に、同じサイズの配列同士をまとめて複製します。
-
-### 5.3 部分コピー
-
-```cpp
-template <typename T, std::size_t Source_Start, std::size_t Copy_Size,
-          std::size_t Destination_Start, std::size_t Source_Size,
-          std::size_t Destination_Size>
-inline void copy(const std::vector<T> &source, std::vector<T> &destination)
-```
-
-または
-
-```cpp
-template <typename T, std::size_t Source_Start, std::size_t Copy_Size,
-          std::size_t Destination_Start, std::size_t Source_Size,
-          std::size_t Destination_Size>
-inline void copy(const std::array<T, Source_Size> &source,
-                 std::array<T, Destination_Size> &destination)
-```
-
-これは、ある区間を別の位置へコピーするための機能です。
-
-- `Source_Start` : 元データの開始位置
-- `Copy_Size` : 何個コピーするか
-- `Destination_Start` : コピー先の開始位置
-
-例:
-
-```cpp
-std::array<int, 5> src = {10, 20, 30, 40, 50};
-std::array<int, 5> dst = {0, 0, 0, 0, 0};
-
-Base::Utility::copy<1, 3, 2, 5, 5>(src, dst);
-// dst = {0, 0, 20, 30, 40}
-```
-
-このように、連続した要素を任意の位置へ再配置できます。
-
-## 6. ソート機能
-
-### 6.1 固定長の `sort`
-
-`base_utility.hpp` をインクルードすると、内部実装の `base_utility_sort.hpp` も読み込まれます。どちらのコンテナも `operator<` に従ってその場で昇順に整列します。同じ順位の要素の順序は保証しません。
+5 個の測定値から中央値を求める例です。`sort` は入力を書き換えるため、測定順を残したい場合は作業用の配列を使います。
 
 ```cpp
 #include "base_utility.hpp"
 
-void sort_samples(std::vector<int> &samples) {
-  std::array<int, 5> a = {{5, 3, 4, 1, 2}};
-  Base::Utility::sort(a);
-  Base::Utility::sort<int, 5>(samples); // samples.size() == 5 の場合に整列
+int median_of_five(const std::array<int, 5> &samples) {
+  std::array<int, 5> work;
+  Base::Utility::copy(samples, work);
+  Base::Utility::sort(work);
+  return work[2];
 }
 ```
 
-- `std::array<T, N>` では型から長さを取得します。空配列と 1 要素の配列は変更しません。
-- `std::vector<T>` の型には要素数が含まれないため、組み込み用途では `sort<T, N>(v)` を推奨します。`v.size() != N` の場合は何も変更しません。従来の `sort(v)` は実際の長さを使います。
-- ソート中にコンテナのサイズや容量を変更せず、追加のヒープ領域を確保しません。ベクトルの領域は呼び出し前に用意してください。初期化を含めてヒープを使えない環境では `std::array` を使用してください。
-- 比較には狭義弱順序が必要です。浮動小数点の NaN は事前に処理してください。ユーザー定義型はムーブ構築、ムーブ代入と交換が可能で、比較やこれらの操作自体が例外や動的確保を伴わないものを使用してください。
+## 4. 数値補助機能
 
-### 6.2 アルゴリズムと作業領域
+### 4.1 `avoid_zero_divide` と `near_zero`
 
-長さ 2～8 の固定長入力は比較交換の順序を C++11 のパック展開で確定します。20 要素未満の区間には挿入ソートを使い、数値型で 8 要素以上なら先頭 8 要素を比較交換で先に整列します。`std::vector<bool>` では false の個数を数えて区間を書き戻します。
+符号付きの数値を扱う場合、`in` と同じ型の正のしきい値 `division_min` を指定します。以下ではしきい値を `d` とします。
 
-20 要素以上では、整列済み・逆順・ほぼ整列済みの入力を先に調べます。分割が必要な場合は 3 点の中央値、128 要素を超える場合は 3 組の中央値の中央値を基準値にします。算術型では分割時の比較結果を添字の増分に変換します。分割の深さが `2 × floor(log2 N)` に達した区間にはヒープソートを使い、最悪計算量を O(N log N) に抑えます。
-
-実行時の再帰はありません。大きい側の区間を保存して小さい側から処理するため、保存のたびに処理中の長さは半分以下になります。固定長版で N ≥ 20 の場合、待ち区間用の配列は `1 + floor(log2(floor(N / 20)))` 枠です。各枠には両端の添字と残りの分割回数を記録し、N に応じて添字の型を選びます。この配列以外にも一時変数や関数呼び出しにスタックを使います。
-
-[PC 上の LLVM libc++ との比較と再現手順](../test_vs/sort_benchmark/README.md)
-
-### 6.3 区間を指定する既存 API
-
-`std::array` と `std::vector` のどちらでも、左右の端を含む区間 `[left, right]` を指定します。
-
-| 関数 | 動作 | 範囲が無効な場合 |
+| 入力 | `avoid_zero_divide(in, d)` | `near_zero(in, d)` |
 |---|---|---|
-| `quick_sort(input, left, right)` | 指定した区間だけを整列 | 変更なし |
-| `partition_for_sort(input, left, right)` | 元の右端の値を基準に、未満の要素と以上の要素に分け、基準値の移動先を返す | 変更せず `-1` を返す |
+| `in <= -d` | `in` | `false` |
+| `-d < in && in < 0` | `-d` | `true` |
+| `0 <= in && in < d` | `d` | `true` |
+| `d <= in` | `in` | `false` |
+
+例えば `avoid_zero_divide(0.0, 1e-6)` は `1e-6` を返します。しきい値ちょうどの `-1e-6` と `1e-6` は補正せず、`near_zero` も `false` を返します。
+
+### 4.2 `sign` と `swap_value`
+
+- `sign(x)` は `x >= 0` なら `1`、それ以外なら `-1` を `x` と同じ型で返します。`sign(0)` は `1` です。
+- `swap_value(a, b)` は一時変数を使って値を交換します。要素型にはデフォルト構築とコピー代入が必要です。
+
+## 5. コピー機能
+
+`copy` は同じ要素型の配列同士、またはベクトル同士で使います。範囲の検査やコピー先のリサイズは行いません。ベクトルでは `reserve` だけでは要素が増えないため、コンストラクタや `resize` で書き込み先の要素を用意してください。
+
+### 5.1 全体コピー
+
+| コンテナ | 呼び出し | サイズの条件 |
+|---|---|---|
+| `std::array<T, N>` | `Base::Utility::copy(src, dst)` | コピー元とコピー先が同じ長さ |
+| `std::vector<T>` | `Base::Utility::copy<T, N>(src, dst)` | 全体をコピーする場合は `src.size() == N`、`dst.size() >= N` |
+
+ベクトルの全体コピーでは、既定の実装と `std::memcpy` 版は先頭から `N` 要素をコピーします。`std::copy` 版は `N` にかかわらず `src.size()` 要素をコピーします。先頭の一部だけをコピーしたい場合は、次の部分コピーを使うと設定によらず同じ範囲を指定できます。
+
+### 5.2 部分コピー
+
+テンプレート引数の順序は `copy<T, Source_Start, Copy_Size, Destination_Start, Source_Size, Destination_Size>` です。開始位置は 0 から数えます。`std::array` では末尾の 2 つのサイズを型から推論できます。
+
+```cpp
+#include "base_utility.hpp"
+
+void copy_samples() {
+  std::array<int, 5> src = {{10, 20, 30, 40, 50}};
+  std::array<int, 5> dst = {};
+  Base::Utility::copy<int, 1, 3, 2>(src, dst);
+  // dst は {0, 0, 20, 30, 40}
+
+  std::vector<int> vsrc = {10, 20, 30, 40, 50};
+  std::vector<int> vdst(5);
+  Base::Utility::copy<int, 1, 3, 2, 5, 5>(vsrc, vdst);
+  // vdst も {0, 0, 20, 30, 40}
+}
+```
+
+ベクトルの `Source_Size` と `Destination_Size` は実際のサイズと照合されません。コピー元とコピー先のそれぞれで、開始位置から `Copy_Size` 個の要素が範囲内に収まることを確認してください。`Copy_Size == 0` の場合は何も変更しません。
+
+## 6. ソート機能
+
+### 6.1 呼び出し方の選択
+
+`sort` と `quick_sort` は `operator<` に従ってその場で昇順に整列します。安定ソートではないため、比較上等しい要素の相対順序は保証しません。
+
+| 目的 | 呼び出し | 対象 |
+|---|---|---|
+| 配列全体を整列する | `Base::Utility::sort(a)` | `std::array<T, N>` の型から長さを推論 |
+| 要素数が決まったベクトルを整列する | `Base::Utility::sort<T, N>(v)` | `v.size() == N` の場合のみ全体を整列 |
+| 要素数が実行時に決まるベクトルを整列する | `Base::Utility::sort(v)` | 現在の `v.size()` に従って全体を整列 |
+| 配列・ベクトルの一部を整列する | `Base::Utility::quick_sort(input, left, right)` | 両端を含む `[left, right]` を整列 |
+
+**`sort<T, N>(v)` の `N` はベクトル全体の要素数です。** 実際の要素数と異なる場合は何も変更しません。戻り値は `void` なので、要素数の不一致を検出する必要がある場合は呼び出し前に確認してください。
+
+```cpp
+#include "base_utility.hpp"
+
+void sort_samples() {
+  std::vector<int> v = {9, 3, 1, 2, 8};
+  Base::Utility::sort<int, 3>(v);     // 要素数が 5 なので変更なし
+  Base::Utility::quick_sort(v, 1, 3); // {9, 1, 2, 3, 8}
+  Base::Utility::sort<int, 5>(v);     // {1, 2, 3, 8, 9}
+}
+```
+
+- 空のコンテナと 1 要素のコンテナはそのままです。ソートによってベクトルのサイズや容量は変わりません。コンテナの初期化時にもヒープを使えない場合は `std::array` を選んでください。
+- `operator<` は狭義弱順序を満たす必要があります。浮動小数点の NaN は呼び出し前に取り除くか、用途に合う値に置き換えてください。
+- ユーザー定義型にはムーブ構築、ムーブ代入、交換が可能な型を使います。組み込み環境で動的確保や例外を避けるには、比較やムーブ、交換など要素型自身の処理も確認してください。
+
+### 6.2 区間指定と分割
+
+`quick_sort` と `partition_for_sort` は両端の添字を `int` 型で受け取ります。`left >= 0`、`left <= right`、`right < input.size()` のすべてを満たす区間が有効です。例えば添字 1 から 3 までの 3 要素を対象にする場合、`right` に渡す値は `3` です。
+
+- `quick_sort` は指定区間を可変長版と同じ手順で整列します。無効な範囲を指定すると何も変更しません。
+- `partition_for_sort` は元の右端の値を基準に、左側には基準値未満、右側には基準値以上の要素を集め、基準値の移動先の添字を返します。左右それぞれの整列は保証しません。無効な範囲では入力を変更せず `-1` を返します。
+
+### 6.3 アルゴリズムと作業領域
+
+[ソートの内部実装](../base_utility/base_utility_sort.hpp) は、区間の長さや要素型に応じて処理を切り替えます。`std::vector<bool>` には専用の処理があり、`false` の個数を数えてから `false`、`true` の順に書き戻します。その他のコンテナでは次の方法を使います。
+
+| 対象 | 処理 |
+|---|---|
+| 固定長の 2～8 要素 | 比較・交換する位置と順序をコンパイル時に決めたソーティングネットワークを使う |
+| 上記以外の 2～19 要素の区間 | 挿入ソートを使う。算術型で 8 要素以上の場合は、先頭 8 要素をネットワークで先に整列する |
+| 20 要素以上 | 整列済み、逆順、ほぼ整列済みの入力を先に調べ、必要な場合だけ非再帰のイントロソートで分割する |
+
+イントロソートでは、分割する区間が 128 要素以下なら 3 点の中央値、それを超える場合は 3 組の中央値の中央値を基準値にします。算術型では比較結果を分割位置の添字の増分に変換します。整列対象の長さを `n` とすると、分割の深さが `2 × floor(log2 n)` に達した時点で残る 20 要素以上の区間をヒープソートに切り替え、最悪計算量を **O(n log n)** に抑えます。
+
+分割後は大きい側の区間をスタック上の配列に保存し、小さい側から処理します。保存するたびに処理中の区間が半分以下になるため、同時に保持する区間数は **O(log n)** です。固定長版で `N >= 20` の場合、配列の枠数は `1 + floor(log2(floor(N / 20)))` です。例えば `N = 1024` では 6 枠です。各枠には両端の添字と残りの分割回数を記録します。
+
+固定長版は `N` に応じて添字の型を選びます。可変長版と `quick_sort` は対象区間の長さに応じて `unsigned short` または `std::size_t` の最大値を基に保存枠を確保します。実際のスタック使用量には一時変数や関数呼び出しも含まれます。
+
+### 6.4 PC とマイコンでの測定例
+
+固定長版と LLVM libc++ の `std::sort` を、各環境で同じ入力を使って比較しました。両実装のコンパイルには Clang 22.1.2 と `-O3` を使用しました。表の短縮率は、乱数を入れた `std::array<int, 1024>` の処理時間の中央値を LLVM 基準で比較した値です。
+
+| 環境 | 固定長版の中央値が短かった条件数 | 整数 1,024 要素の時間短縮率 |
+|---|---:|---:|
+| PC（Intel Core i5-1235U） | 49 / 49 | 30.8% |
+| Arduino Due（Cortex-M3） | 49 / 49 | 41.4% |
+| Nucleo F401RE（Cortex-M4） | 48 / 49 | 50.8% |
+
+固定長版が遅かったのは、Nucleo で 16 要素の整数配列に山形入力（0, 1, …, 7, 7, …, 1, 0）を与えた場合だけです。この条件では LLVM より約 0.95% 時間がかかりました。全環境の全条件で両実装の出力は一致し、計測区間で検出した追加のヒープ確保はともに 0 回でした。
+
+両マイコンで、表と同じ整数 1,024 要素の乱数入力に対するスタック使用量の推定値は、固定長版が 140 B、LLVM が 560 B でした。測定値は入力やビルド設定に依存します。スタック容量を決める際は、実際に使う要素型、入力、ツールチェーンで余裕を確認してください。
+
+測定条件と再現手順は [PC のベンチマーク](../test_vs/sort_benchmark/README.md) と [マイコンのベンチマーク](../test_vs/sort_benchmark/mcu/README.md) に、境界値や不正な範囲を含むテストは [sort_tests.hpp](../test_vs/sort_tests.hpp) にあります。
 
 ## 7. コピー手段の切り替え
 
-`base_utility_macros.hpp` では、コピー処理の実装を切り替えるマクロが定義されています。
+`base_utility.hpp` を読み込む前にマクロを定義すると、コピー方法を選択できます。ソートの処理には影響しません。複数の翻訳単位で使う場合は設定を統一してください。
 
-```cpp
-// define すると std::copy を使う
-#define BASE_UTILITY_USE_STD_COPY_
+| マクロ（優先順） | コピー方法 | 要素型の条件 |
+|---|---|---|
+| `BASE_UTILITY_USE_STD_COPY_` | `std::copy` | コピー代入が可能 |
+| `BASE_UTILITY_USE_MEMCPY_` | `std::memcpy` | 連続領域に格納されたトリビアルにコピー可能な型。`std::vector<bool>` は対象外 |
+| どちらも未定義 | 再帰テンプレートで末尾から順に代入 | コピー代入が可能 |
 
-// define すると memcpy を使う
-#define BASE_UTILITY_USE_MEMCPY
-```
-
-実際の実装は次の優先順で選ばれます。
-
-1. `BASE_UTILITY_USE_STD_COPY_` が定義されていれば `std::copy` を使う
-2. それ以外で `BASE_UTILITY_USE_MEMCPY` が定義されていれば `std::memcpy` を使う
-3. どちらも定義されていなければ、独自の再帰テンプレートによるコピーを使う
-
-この設計により、環境や要件に応じて高速化や互換性を調整しやすくなっています。
-
-## 8. 利用上の注意
-
-- 配列・ベクトルのコピー関数は、範囲が有効であることを前提としています。
-- `copy` の `destination` は十分なサイズを持つ必要があります。
-- 一部のコピー関数は `std::copy` などの前提に依存するため、型に対して比較可能か、メモリとして安全かを確認してください。
-- `sort` は安定ソートではありません。
-
-## 9. まとめ
-
-`base_utility.hpp` は、以下のような「基本操作」をまとめた軽量なユーティリティ集です。
-
-- 数値の安全な処理
-- コンテナ間のデータコピー
-- 部分データの再配置
-- 配列・ベクトルの簡単な整列
-
-小さなライブラリでありながら、再利用性や移植性を重視した実装になっており、C++ の基本的なデータ処理を簡潔に行うための基盤として使いやすい設計です。
-
-必要に応じて、このヘッダーを用いた具体例を増やし、より応用的な利用パターンも追加できます。
+どちらのマクロ名も末尾に `_` が必要です。コピー方法によって処理順や制約が異なるため、コピー元とコピー先の範囲が重ならないようにしてください。
