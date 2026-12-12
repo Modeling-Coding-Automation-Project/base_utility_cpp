@@ -12,6 +12,7 @@
 #define BASE_UTILITY_HPP_
 
 #include "base_utility_macros.hpp"
+#include "base_utility_sort.hpp"
 
 #include <array>
 #include <vector>
@@ -777,150 +778,61 @@ inline void copy(const std::array<T, Source_Size> &source,
 #endif // BASE_UTILITY_USE_STD_COPY_
 }
 
-/* Sort vector */
+/* Sort vector and array */
+
 /**
- * @brief Partitions a vector for use in sorting algorithms (e.g., quicksort).
- *
- * Rearranges the elements in the input vector such that all elements less than
- * the pivot are moved before it, and all elements greater than or equal to the
- * pivot are moved after it. The pivot is chosen as the element at the 'right'
- * index.
- *
- * @tparam T Type of elements in the vector. Must support comparison and
- * swapping.
- * @param input_vector Reference to the vector to be partitioned.
- * @param left Index of the left boundary of the partitioning range (inclusive).
- * @param right Index of the right boundary of the partitioning range
- * (inclusive).
- * @return int The index position of the pivot after partitioning.
+ * @brief Partition [left, right] around the last element.
+ * @return The pivot's index, or -1 for an invalid range.
  */
 template <typename T>
-inline int partition_for_sort(std::vector<T> &input_vector, int left,
-                              int right) {
-
-  T pivot = input_vector[right];
-  int i = left;
-  for (int j = left; j < right; ++j) {
-    if (input_vector[j] < pivot) {
-      Base::Utility::swap_value(input_vector[i], input_vector[j]);
-      ++i;
-    }
-  }
-  Base::Utility::swap_value(input_vector[i], input_vector[right]);
-  return i;
+inline int partition_for_sort(std::vector<T> &input, int left, int right) {
+  return SortDetail::partition(input, left, right);
 }
 
-/**
- * @brief Sorts a vector in place using the Quick Sort algorithm.
- *
- * This function recursively sorts the elements of the given vector between the
- * specified left and right indices using the Quick Sort algorithm. It relies on
- * a partitioning function (`partition_for_sort`) to divide the vector into
- * subarrays.
- *
- * @tparam T The type of elements in the vector.
- * @param input_vector The vector to be sorted.
- * @param left The starting index of the subarray to sort.
- * @param right The ending index of the subarray to sort.
- */
+template <typename T, std::size_t N>
+inline int partition_for_sort(std::array<T, N> &input, int left, int right) {
+  return SortDetail::partition(input, left, right);
+}
+
+/** @brief Sort the inclusive range [left, right]. Ignore invalid ranges. */
 template <typename T>
-inline void quick_sort(std::vector<T> &input_vector, int left, int right) {
-  if (left < right) {
+inline void quick_sort(std::vector<T> &input, int left, int right) {
+  if (SortDetail::valid_range(input, left, right)) {
+    SortDetail::sort_range(input, static_cast<std::size_t>(left),
+                           static_cast<std::size_t>(right) + 1);
+  }
+}
 
-    int pivotIndex = partition_for_sort(input_vector, left, right);
-    quick_sort(input_vector, left, pivotIndex - 1);
-    quick_sort(input_vector, pivotIndex + 1, right);
+template <typename T, std::size_t N>
+inline void quick_sort(std::array<T, N> &input, int left, int right) {
+  if (SortDetail::valid_range(input, left, right)) {
+    SortDetail::sort_range(input, static_cast<std::size_t>(left),
+                           static_cast<std::size_t>(right) + 1);
   }
 }
 
 /**
- * @brief Sorts the given vector in-place using the quick sort algorithm.
- *
- * This function sorts the elements of the provided std::vector<T> in ascending
- * order. It utilizes the quick_sort function to perform the sorting operation.
- *
- * @tparam T The type of elements in the vector. Must be comparable using
- * operator<.
- * @param input_vector Reference to the vector to be sorted.
+ * @brief Sort a fixed-length array in ascending order, in place.
+ * @note operator< must define a strict weak ordering. Element comparisons and
+ * moves must themselves be allocation-free and non-throwing for embedded use.
  */
-template <typename T> inline void sort(std::vector<T> &input_vector) {
-  quick_sort(input_vector, 0, static_cast<int>(input_vector.size() - 1));
-}
-
-/* Sort array */
-/**
- * @brief Partitions the given array segment for sorting algorithms (e.g.,
- * quicksort).
- *
- * Rearranges the elements in the specified range [left, right] of the input
- * array such that all elements less than the pivot (chosen as the rightmost
- * element) are moved before it, and all elements greater than or equal to the
- * pivot are moved after it.
- *
- * @tparam T Type of the elements in the array.
- * @tparam N Size of the array.
- * @param input_array Reference to the array to be partitioned.
- * @param left Index of the left boundary of the segment to partition.
- * @param right Index of the right boundary of the segment to partition (pivot
- * element).
- * @return The index position of the pivot after partitioning.
- */
-template <typename T, std::size_t N>
-inline int partition_for_sort(std::array<T, N> &input_array, int left,
-                              int right) {
-
-  T pivot = input_array.at(static_cast<std::size_t>(right));
-  int i = left;
-  for (int j = left; j < right; ++j) {
-    if (input_array.at(static_cast<std::size_t>(j)) < pivot) {
-      Base::Utility::swap_value(input_array.at(static_cast<std::size_t>(i)),
-                                input_array.at(static_cast<std::size_t>(j)));
-      ++i;
-    }
-  }
-  Base::Utility::swap_value(input_array.at(static_cast<std::size_t>(i)),
-                            input_array.at(static_cast<std::size_t>(right)));
-  return i;
+template <typename T, std::size_t N> inline void sort(std::array<T, N> &input) {
+  SortDetail::Fixed<N>::run(input.data());
 }
 
 /**
- * @brief Sorts the elements of the given std::array in place using the Quick
- * Sort algorithm.
- *
- * This function recursively sorts the elements in the specified range [left,
- * right] of the input_array using the Quick Sort algorithm. It relies on a
- * partitioning function, partition_for_sort, to divide the array into
- * subarrays.
- *
- * @tparam T The type of elements stored in the array.
- * @tparam N The size of the array.
- * @param input_array Reference to the std::array to be sorted.
- * @param left The starting index of the range to sort.
- * @param right The ending index of the range to sort.
+ * @brief Sort a preallocated vector of exactly N elements in place.
+ * @note A size mismatch leaves the vector unchanged.
  */
-template <typename T, std::size_t N>
-inline void quick_sort(std::array<T, N> &input_array, int left, int right) {
-  if (left < right) {
-
-    int pivotIndex = partition_for_sort(input_array, left, right);
-    quick_sort(input_array, left, pivotIndex - 1);
-    quick_sort(input_array, pivotIndex + 1, right);
+template <typename T, std::size_t N> inline void sort(std::vector<T> &input) {
+  if (input.size() == N) {
+    SortDetail::fixed_vector<N>(input);
   }
 }
 
-/**
- * @brief Sorts the given std::array in-place using the quick sort algorithm.
- *
- * This function sorts the elements of the provided std::array in ascending
- * order. It utilizes the quick_sort function to perform the sorting operation.
- *
- * @tparam T The type of elements stored in the array.
- * @tparam N The number of elements in the array.
- * @param input_array Reference to the std::array to be sorted.
- */
-template <typename T, std::size_t N>
-inline void sort(std::array<T, N> &input_array) {
-  quick_sort(input_array, 0, static_cast<int>(input_array.size() - 1));
+/** @brief Compatibility overload for callers that do not supply N. */
+template <typename T> inline void sort(std::vector<T> &input) {
+  SortDetail::sort_range(input, 0, input.size());
 }
 
 } // namespace Utility

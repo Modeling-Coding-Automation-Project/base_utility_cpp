@@ -3,9 +3,9 @@
 #include <cmath>
 #include <vector>
 #include <array>
-#include <stdexcept>
 
 #include "base_utility.hpp"
+#include "sort_tests.hpp"
 
 #include "MCAP_tester.hpp"
 
@@ -71,9 +71,8 @@ void check_base_utility(void) {
 
     for (std::size_t i = 0; i < near_zero_input_vector.size(); i++) {
         bool near_zero_value = near_zero(near_zero_input_vector[i], divixion_min);
-        if (near_zero_value != near_zero_answer_vector[i]) {
-            throw std::runtime_error("Test failed.");
-        }
+        tester.expect_near(static_cast<T>(near_zero_value), static_cast<T>(near_zero_answer_vector[i]),
+            T(0), "check near zero.");
     }
 
     /* swap value */
@@ -210,50 +209,6 @@ void check_base_utility(void) {
         "check copy array part zero copy.");
 
 
-    /* Sort vector */
-    std::vector<T> sort_vector = {
-        static_cast<T>(5),
-        static_cast<T>(3),
-        static_cast<T>(4),
-        static_cast<T>(1),
-        static_cast<T>(2)
-    };
-
-    Base::Utility::sort(sort_vector);
-
-    std::vector<T> sort_vector_answer = {
-        static_cast<T>(1),
-        static_cast<T>(2),
-        static_cast<T>(3),
-        static_cast<T>(4),
-        static_cast<T>(5)
-    };
-
-    tester.expect_near(sort_vector, sort_vector_answer, NEAR_LIMIT_STRICT,
-        "check sort vector.");
-
-    /* Sort array */
-    std::array<T, 5> sort_array = { 
-        static_cast<T>(5),
-        static_cast<T>(3),
-        static_cast<T>(4),
-        static_cast<T>(1),
-        static_cast<T>(2)
-    };
-    Base::Utility::sort(sort_array);
-
-    std::array<T, 5> sort_array_answer = {
-        static_cast<T>(1),
-        static_cast<T>(2),
-        static_cast<T>(3),
-        static_cast<T>(4),
-        static_cast<T>(5)
-    };
-
-    tester.expect_near(sort_array, sort_array_answer, NEAR_LIMIT_STRICT,
-        "check sort array.");
-
-
     tester.throw_error_if_test_failed();
 }
 
@@ -264,5 +219,5 @@ int main() {
     check_base_utility<float>();
 
 
-    return 0;
+    return SortTests::run() ? 0 : 1;
 }
